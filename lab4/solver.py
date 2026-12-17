@@ -54,12 +54,19 @@ class TransitionModel:
     def control_bounds(self, state_values: Sequence[float]) -> Optional[tuple[tuple[int, int], ...]]:
         S = state_values[:-1]
         C = state_values[-1]
-        budget = C + sum((s - inst.min_volume) * (1.0 - inst.commission)
-                         for s, inst in zip(S, self.instruments))
+        # Верхняя оценка средств для чистой покупки актива j: деньги плюс выручка
+        # от продажи излишков (s_i - min_i > 0) ДРУГИХ активов. Дефицит актива
+        # (s_i < min_i) бюджет не уменьшает: его восстановление оплачивается
+        # деньгами и выручкой от продаж, а не "допродажей" самого дефицита.
+        # Собственный избыток актива j не включается: продать j, чтобы купить j,
+        # нельзя (управление нетто), и это не увеличивает максимум чистой покупки.
+        sellable = [max(s - inst.min_volume, 0.0) * (1.0 - inst.commission)
+                    for s, inst in zip(S, self.instruments)]
         bounds = []
         for j, inst in enumerate(self.instruments):
             lo = math.ceil((inst.min_volume - S[j]) / inst.package - EPS)
-            hi = math.floor(budget / (inst.package * (1.0 + inst.commission)) + EPS)
+            budget_j = C + sum(v for i, v in enumerate(sellable) if i != j)
+            hi = math.floor(budget_j / (inst.package * (1.0 + inst.commission)) + EPS)
             if lo > hi:
                 return None
             bounds.append((lo, hi))
